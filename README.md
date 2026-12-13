@@ -23,6 +23,7 @@ Smile Snap is a full-stack AI diary application that transforms user-uploaded sc
 * **Authentication**: Firebase Authentication (`firebase-admin` + Identity Toolkit REST API)
 * **AI**: Google Gemini API (`google-genai`)
 * **CI/CD**: GitHub Actions + AWS IAM OIDC
+* **Infrastructure as Code**: Terraform (AWS resources, S3 remote state)
 
 ## 🌐 Live Link
 
@@ -98,8 +99,30 @@ This repository is organized into `server/` (FastAPI backend) and `frontend/` (R
 
 Defined in [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml):
 * **Frontend CI**: Runs `npm ci`, `npm run typecheck`, `npm test`, and `npm run build` on pushes and PRs targeting `main`.
-* **Backend CI**: Installs `server/requirements.txt` + `server/requirements-dev.txt` on Python 3.14 and runs `ruff check .` and mocked `pytest` unit tests.
+* **Backend CI**: Installs `server/requirements.txt` + `server/requirements-dev.txt` on Python 3.14 and runs `ruff check .` and `pytest` (mocked unit tests plus integration tests against a Testcontainers Postgres).
+* **Terraform CI**: Runs `terraform fmt -check` and `terraform validate` on `infra/` without AWS credentials.
 * **Deploy Backend to AWS Lambda**: On pushes to `main` after both CI jobs pass, builds a Python 3.14 `x86_64` deployment package, authenticates to AWS via GitHub OIDC (`AWS_ROLE_ARN`), and updates the Lambda function (`LAMBDA_FUNCTION_NAME` in `AWS_REGION`).
+
+---
+
+## 🏗️ Infrastructure as Code (`infra/`)
+
+The AWS resources were first created in the console and then **imported into Terraform** without changes (`terraform plan` → *No changes*):
+
+* **Lambda**: function, public Function URL + its two invoke permissions, CloudWatch log group
+* **IAM**: least-privilege Lambda execution role (logs + object CRUD on the app bucket), GitHub OIDC provider + deploy-only role (scoped to `main` of this repo)
+* **S3**: app bucket with public access blocked and bucket-owner-enforced ownership
+
+**Ownership split:** Terraform owns *configuration*. CI owns Lambda *code* (`ignore_changes` on the S3 code location). Lambda **environment variables hold secrets and are set outside Terraform**, so they never appear in `.tf` files or plan output.
+
+**State** lives in a private, versioned, encrypted S3 bucket with S3-native locking (`use_lockfile`). The bucket was bootstrapped once by CLI, because Terraform can't manage the bucket that holds its own state. The state contains imported env values, so only admins can read it, and **`plan`/`apply` run locally, never in this public repo's CI**.
+
+```bash
+aws sso login --profile smile-snap-admin
+cd infra
+AWS_PROFILE=smile-snap-admin terraform init
+AWS_PROFILE=smile-snap-admin terraform plan   # review before any apply
+```
 
 ---
 
