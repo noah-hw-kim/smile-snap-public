@@ -71,11 +71,14 @@ Smile Snap is a personal AI-powered diary generator built on FastAPI, Postgres o
 
 ## Commands
 
-*(Fill/update remaining entries once verified in Active Roadmap Steps 5–6.)*
 - Run locally: `cd server && ../venv/bin/uvicorn main:app --reload` *(verified)*
 - Migrations: `cd server && ../venv/bin/alembic upgrade head` *(verified)*
-- Tests: `cd server && ../venv/bin/pytest` *(or `cd server && pytest` with `venv` activated — verified)*
-- Lint: `ruff check server/` *(not yet configured)*
+- Tests (all, incl. integration — requires Docker): `cd server && ../venv/bin/pytest` *(verified)*
+- Unit tests only (fast, no Docker): `cd server && ../venv/bin/pytest --ignore=tests/integration` *(verified)*
+- Lint: `cd server && ../venv/bin/ruff check .` *(configured in `server/ruff.toml` — verified)*
+- Frontend: `cd frontend && npm run typecheck && npm test && npm run build`
+
+Integration tests (`server/tests/integration/`) start Postgres 18 via Testcontainers, apply Alembic migrations, and fail (not skip) when Docker is unavailable.
 
 ## Project State & Conventions
 
