@@ -67,3 +67,12 @@ package/
 # Node / Frontend
 node_modules/
 frontend/.env.local
+
+# Terraform (state and generated config can contain secrets — never commit)
+infra/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+infra/generated*.tf
+crash.log
