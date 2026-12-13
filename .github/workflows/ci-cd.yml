@@ -67,7 +67,33 @@ jobs:
       - name: Run unit tests
         run: pytest
 
-  # 3. Deploy Backend to AWS Lambda (main branch only, after CI passes)
+  # 3. Terraform checks (format + validate only; no AWS credentials).
+  # plan/apply run locally: this repo is public, and plan output could expose state values.
+  terraform-ci:
+    name: Terraform CI
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - name: Validate configuration
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
+  # 4. Deploy Backend to AWS Lambda (main branch only, after CI passes)
   deploy-lambda:
     name: Deploy Backend to AWS Lambda
     needs: [frontend-ci, backend-ci]
