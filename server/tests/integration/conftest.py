@@ -18,7 +18,7 @@ from sqlalchemy.pool import NullPool
 from testcontainers.community.postgres import PostgresContainer
 
 import database
-from db_models import DiaryEntryModel, PhotoModel, UserModel
+from db_models import DiaryEntryModel, GenerationJobModel, PhotoModel, UserModel
 from dependencies import get_current_user
 
 SERVER_DIR = Path(__file__).resolve().parents[2]
@@ -94,7 +94,7 @@ def act_as(app):
 
 @pytest.fixture
 async def seed(db_session):
-    """Users A, B, admin; one photo and one entry owned by A. Returns their IDs."""
+    """Users A, B, admin; a photo, an entry and a pending generation job owned by A. Returns their IDs."""
     for u in USERS.values():
         db_session.add(UserModel(user_id=u["userId"], email=u["email"], display_name=u["displayName"], role=u["role"]))
     await db_session.flush()  # users must exist before rows that reference them
@@ -105,5 +105,7 @@ async def seed(db_session):
             DiaryEntryModel(entry_id="entry-a", user_id=a, file_path="user-a/photo-a.png", content="A's diary"),
         ]
     )
+    await db_session.flush()
+    db_session.add(GenerationJobModel(job_id="job-a", user_id=a, photo_id="photo-a", status="pending"))
     await db_session.commit()
-    return {"a": a, "b": USERS["b"]["userId"], "a_email": USERS["a"]["email"], "photo": "photo-a", "entry": "entry-a"}
+    return {"a": a, "b": USERS["b"]["userId"], "a_email": USERS["a"]["email"], "photo": "photo-a", "entry": "entry-a", "job": "job-a"}

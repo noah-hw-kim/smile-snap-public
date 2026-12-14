@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -63,10 +63,10 @@ class DiaryEntry(BaseModel):
     createdAt: datetime
     editedAt: Optional[datetime] = None
 
-class GenerateDiaryResponse(BaseModel):
-    status: str
-    diary_entry: DiaryEntry
-    photo_id: str
+class GenerationJobResponse(BaseModel):
+    jobId: str
+    status: Literal["pending", "ready", "failed"]
+    entry: Optional[DiaryEntry] = None  # set once status is "ready"
 
 class PhotoCreate(BaseModel):
     filePath: str

@@ -8,11 +8,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config import settings
 from database import get_db, photo_helper
 from dependencies import get_accessible_photo, get_current_user, verify_ownership_or_admin
-from models import GenerateDiaryResponse, Photo, PhotoUploadResponse
-from services.api_services import generate_diary_entry, get_contextual_data, upload_image_to_s3
+from models import GenerationJobResponse, Photo, PhotoUploadResponse
+from services.api_services import get_contextual_data, upload_image_to_s3
 from services.cache_services import check_rate_limit
+from services.generation_services import (
+    create_generation_job,
+    enqueue_generation_job,
+    generation_job_response,
+    get_generation_job,
+    mark_job_failed,
+    process_generation_job,
+)
 from services.db_services import (
-    create_diary_entry_service,
     delete_photo_service,
     get_photo_by_id,
     list_photos_service,
@@ -104,8 +111,9 @@ async def delete_photo(
 
 @router.post(
     "/{photoId}/generate",
-    description="Generates a diary entry for a previously uploaded screenshot.",
-    response_model=GenerateDiaryResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    description="Queues diary generation for a previously uploaded screenshot; poll GET /screenshots/jobs/{jobId}.",
+    response_model=GenerationJobResponse,
 )
 async def generate_from_screenshot(
     photoId: str,
@@ -114,8 +122,8 @@ async def generate_from_screenshot(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Takes a photoId, finds the image, gets context, generates the diary,
-    and saves the final entry.
+    Captures request-time context (IP -> location/weather), creates a job, and queues it.
+    Without a queue configured (local dev/tests) the job is processed inline.
     """
     userId = current_user["userId"]
 
@@ -131,34 +139,44 @@ async def generate_from_screenshot(
             headers={"Retry-After": str(retry_after)},
         )
 
-    logger.info("Generating diary entry for photo %s by user %s", photoId, userId)
     request_start = time.perf_counter()
-
     try:
-        photo_doc = await get_photo_by_id(db, photoId, userId)
+        photo_doc = await get_photo_by_id(db, photoId, userId)  # 404 for others' photos, before any external call
         context = await get_contextual_data(request)
-        diary_content = await generate_diary_entry(photo_doc.file_path, context["location"], context["weather"])
+        job = await create_generation_job(db, userId, photo_doc.photo_id, context)
 
-        entry_to_create = {
-            "content": diary_content,
-            "filePath": photo_doc.file_path,
-            "location": context.get("location"),
-            "weather": context.get("weather"),
-        }
-        diary_entry = await create_diary_entry_service(db, userId, entry_to_create)
+        if settings.GENERATION_QUEUE_URL:
+            try:
+                await enqueue_generation_job(job.job_id)
+            except Exception:
+                logger.exception("Failed to enqueue generation job %s", job.job_id)
+                await mark_job_failed(db, job)
+                raise HTTPException(status_code=503, detail="Diary generation is temporarily unavailable")
+        else:
+            await process_generation_job(db, job.job_id, final_attempt=True)
+
         logger.info(
-            "Diary generate request completed photo_id=%s duration_ms=%.1f",
-            photoId,
+            "Diary generate request accepted job_id=%s queued=%s duration_ms=%.1f",
+            job.job_id,
+            bool(settings.GENERATION_QUEUE_URL),
             (time.perf_counter() - request_start) * 1000,
         )
-
-        return {
-            "status": "success",
-            "diary_entry": diary_entry,
-            "photo_id": photoId,
-        }
+        return await generation_job_response(db, job)
     except HTTPException:
         raise
     except Exception:
-        logger.exception("Failed to generate diary entry for photo %s", photoId)
+        logger.exception("Failed to start diary generation for photo %s", photoId)
         raise HTTPException(status_code=500, detail="Failed to generate diary entry")
+
+
+@router.get("/jobs/{jobId}", response_description="Get a diary generation job", response_model=GenerationJobResponse)
+async def get_generation_job_status(
+    jobId: str,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    job = await get_generation_job(db, jobId)
+    is_allowed = job and (job.user_id == current_user["userId"] or current_user.get("role") == "admin")
+    if not is_allowed:
+        raise HTTPException(status_code=404, detail="Job not found")  # don't reveal other users' jobs
+    return await generation_job_response(db, job)

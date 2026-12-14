@@ -25,6 +25,8 @@ CROSS_USER_CASES = [
     # These routes look up the photo by (photoId, current user), so another user's photo is "not found".
     ("DELETE", "/screenshots/photo-a", None, 404),
     ("POST", "/screenshots/photo-a/generate", None, 404),
+    # Jobs are looked up by id; other users' jobs are reported as "not found".
+    ("GET", "/screenshots/jobs/job-a", None, 404),
 ]
 
 ADMIN_ONLY_PATHS = ["/users/", "/admin/users", "/admin/screenshots", "/admin/entries"]
@@ -51,6 +53,16 @@ async def test_admin_only_routes_reject_regular_users(client, act_as, seed, path
     response = await client.get(path)
 
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize("actor", ["a", "admin"])
+async def test_owner_and_admin_can_read_generation_job(client, act_as, seed, actor):
+    act_as(actor)
+
+    response = await client.get(f"/screenshots/jobs/{seed['job']}")
+
+    assert response.status_code == 200
+    assert response.json() == {"jobId": seed["job"], "status": "pending", "entry": None}
 
 
 @pytest.mark.parametrize("actor", ["a", "admin"])
