@@ -53,10 +53,10 @@ export interface DiaryEntry {
   editedAt: string | null;
 }
 
-export interface GenerateEntryResponse {
-  status: string;
-  diary_entry: DiaryEntry;
-  photo_id: string;
+export interface GenerationJob {
+  jobId: string;
+  status: "pending" | "ready" | "failed";
+  entry: DiaryEntry | null;
 }
 
 export interface RegisterPayload {

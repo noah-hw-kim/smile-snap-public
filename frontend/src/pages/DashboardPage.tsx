@@ -93,9 +93,15 @@ export function DashboardPage() {
   const handleGenerate = async (photoId: string) => {
     setGeneratingPhotoId(photoId);
     try {
-      await api.generateEntry(photoId);
-      setAlert({ message: "Diary entry generated successfully!", variant: "success" });
-      await fetchEntries();
+      const job = await api.waitForGenerationJob(await api.generateEntry(photoId));
+      if (job.status === "ready") {
+        setAlert({ message: "Diary entry generated successfully!", variant: "success" });
+        await fetchEntries();
+      } else if (job.status === "failed") {
+        setAlert({ message: "Diary generation failed. Please try again.", variant: "danger" });
+      } else {
+        setAlert({ message: "Still generating. Refresh in a minute to see your entry.", variant: "info" });
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Generation failed";
       setAlert({ message, variant: "danger" });

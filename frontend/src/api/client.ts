@@ -1,6 +1,6 @@
 import type {
   DiaryEntry,
-  GenerateEntryResponse,
+  GenerationJob,
   LoginResponse,
   Photo,
   RegisterPayload,
@@ -144,10 +144,26 @@ export const api = {
     });
   },
 
-  generateEntry(photoId: string): Promise<GenerateEntryResponse> {
-    return apiFetch<GenerateEntryResponse>(`/screenshots/${photoId}/generate`, {
+  /** Queues generation; the returned job is "pending" (or already "ready" when the API runs it inline). */
+  generateEntry(photoId: string): Promise<GenerationJob> {
+    return apiFetch<GenerationJob>(`/screenshots/${photoId}/generate`, {
       method: "POST",
     });
+  },
+
+  getGenerationJob(jobId: string): Promise<GenerationJob> {
+    return apiFetch<GenerationJob>(`/screenshots/jobs/${jobId}`);
+  },
+
+  /** Polls until the job leaves "pending" or the timeout passes (then it is returned still "pending"). */
+  async waitForGenerationJob(job: GenerationJob, intervalMs = 2000, timeoutMs = 60000): Promise<GenerationJob> {
+    const deadline = Date.now() + timeoutMs;
+    let current = job;
+    while (current.status === "pending" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+      current = await api.getGenerationJob(current.jobId);
+    }
+    return current;
   },
 
   getUserEntries(userId: string): Promise<DiaryEntry[]> {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, apiFetch, registerUnauthorizedHandler } from "./client";
+import { ApiError, api, apiFetch, registerUnauthorizedHandler } from "./client";
 
 describe("apiFetch", () => {
   const originalFetch = globalThis.fetch;
@@ -74,5 +74,49 @@ describe("apiFetch", () => {
       apiFetch("/token", { method: "POST", skipUnauthorizedHandler: true })
     ).rejects.toBeInstanceOf(ApiError);
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("api.waitForGenerationJob", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  const jobResponse = (status: string) =>
+    new Response(JSON.stringify({ jobId: "job-1", status, entry: null }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  it("polls the job status endpoint until the job is no longer pending", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jobResponse("pending")).mockResolvedValueOnce(jobResponse("ready"));
+    globalThis.fetch = fetchMock;
+
+    const job = await api.waitForGenerationJob({ jobId: "job-1", status: "pending", entry: null }, 0);
+
+    expect(job.status).toBe("ready");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("/screenshots/jobs/job-1");
+  });
+
+  it("does not poll when the job is already finished (inline generation)", async () => {
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock;
+
+    const job = await api.waitForGenerationJob({ jobId: "job-1", status: "ready", entry: null }, 0);
+
+    expect(job.status).toBe("ready");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the still-pending job once the timeout passes", async () => {
+    globalThis.fetch = vi.fn().mockImplementation(() => Promise.resolve(jobResponse("pending")));
+
+    const job = await api.waitForGenerationJob({ jobId: "job-1", status: "pending", entry: null }, 0, 5);
+
+    expect(job.status).toBe("pending");
   });
 });
