@@ -76,7 +76,7 @@ Smile Snap is a personal AI-powered diary generator built on FastAPI, Postgres o
 - Tests (all, incl. integration — requires Docker): `cd server && ../venv/bin/pytest` *(verified)*
 - Unit tests only (fast, no Docker): `cd server && ../venv/bin/pytest --ignore=tests/integration` *(verified)*
 - Lint: `cd server && ../venv/bin/ruff check .` *(configured in `server/ruff.toml` — verified)*
-- Frontend: `cd frontend && npm run typecheck && npm test && npm run build`
+- Frontend: `cd frontend && npm run typecheck && npm test && npm run build` *(verified; on Node ≥ 25 locally run tests with `NODE_OPTIONS=--no-experimental-webstorage` — Node's built-in `localStorage` shadows jsdom's; CI uses Node 24)*
 - Terraform checks (no AWS access): `cd infra && terraform fmt -check -recursive && terraform validate` *(verified)*
 - Terraform plan/apply (local only, admin SSO): `aws sso login --profile smile-snap-admin && cd infra && AWS_PROFILE=smile-snap-admin terraform plan` *(verified; never run plan/apply in CI — public repo)*
 

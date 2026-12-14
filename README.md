@@ -8,6 +8,7 @@ Smile Snap is a full-stack AI diary application that transforms user-uploaded sc
 
 * **Screenshot-Based Diary**: Users upload validated images (PNG, JPEG, WebP, GIF; server-side size limit + Pillow verification) to AWS S3 and view them via short-lived presigned URLs.
 * **AI-Powered Diary Generation**: Uses Google Gemini (`google-genai`) to analyze screenshots alongside optional IP geolocation (IPinfo) and weather (OpenWeatherMap) context.
+* **Async Generation via SQS**: `POST /generate` captures request-time context, queues a job, and returns `202`. The same Lambda consumes the queue (concurrency capped at 2), retries failures with 15 s/30 s backoff, marks the job `failed` after 3 attempts, and hands the message to a 14-day dead-letter queue. Writes are idempotent (job ID = entry primary key), so SQS redelivery never creates duplicate entries. The frontend polls `GET /screenshots/jobs/{jobId}`.
 * **Redis Caching & Distributed Rate Limiting**: Cache-aside for IP geolocation (24h TTL) and weather lookups (20m TTL), plus atomic fixed-window rate limiting (`INCR` + `EXPIRE ... NX`) on signup, login (`/token`), uploads, and AI diary generation—configured to fail open if Redis is unconfigured or unreachable.
 * **Secure Authentication & RBAC**: Firebase Authentication ID tokens (JWT) protecting FastAPI routes with `user` and `admin` roles.
 * **User & Admin Dashboards**: React + TypeScript SPA where users upload photos, generate/edit/delete diary entries, or delete their account, and admins inspect users in read-only mode or delete accounts.
@@ -22,6 +23,7 @@ Smile Snap is a full-stack AI diary application that transforms user-uploaded sc
 * **File Storage**: AWS S3 (`boto3` via IAM role)
 * **Authentication**: Firebase Authentication (`firebase-admin` + Identity Toolkit REST API)
 * **AI**: Google Gemini API (`google-genai`)
+* **Messaging**: AWS SQS + dead-letter queue (Lambda event source mapping)
 * **CI/CD**: GitHub Actions + AWS IAM OIDC
 * **Infrastructure as Code**: Terraform (AWS resources, S3 remote state)
 
@@ -128,7 +130,7 @@ AWS_PROFILE=smile-snap-admin terraform plan   # review before any apply
 
 ## 📊 Measured Performance
 
-Measured on live AWS Lambda (`us-east-1`, Python 3.14 `x86_64`) via CloudWatch Logs Insights, GitHub Actions build logs, and sequential `curl` benchmarks against the deployed Function URL:
+Measured on live AWS Lambda (`us-east-1`, Python 3.14 `x86_64`) via CloudWatch Logs Insights, GitHub Actions build logs, and sequential `curl` benchmarks against the deployed Function URL. The diary-generation rows were measured on 2026-11-27, **before** generation moved to SQS (synchronous handler):
 
 | Metric | Scope / Sample | Result |
 |---|---|---|
@@ -137,12 +139,18 @@ Measured on live AWS Lambda (`us-east-1`, Python 3.14 `x86_64`) via CloudWatch L
 | **Diary generation (client end-to-end)** | Sequential `curl` incl. TLS, RTT, JWT auth, rate limit (`n = 75`) | **1.42 s p50 / 1.66 s p95** (`1.18 s` min – `1.92 s` max; `75/75` HTTP `200`) |
 | **OpenWeather Redis cache-aside** | Upstash `rediss://`, 20m TTL (`n = 20` hits, `n = 6` misses) | **106.1 ms (miss) → 25.6 ms (hit) p50** (~76% miss-vs-hit reduction, 0 external weather calls on hits) |
 | **Lambda unzipped package size** | GitHub Actions `x86_64` build (`3636f72` → `df71d97`) | **178 MB → 145 MB (-18.7%)** (under AWS Lambda's 250 MB limit) |
-| **Backend quality checks** | `pytest` + `ruff` in CI | **38 mocked unit tests passing**, `0` lint errors |
+| **Backend quality checks** | `pytest` + `ruff` in CI | **78 tests** (43 unit + 35 integration against Testcontainers Postgres), `0` lint errors |
 
 **Measurement notes:**
 * Server handler timing (`Diary generate request completed`) measures Neon Postgres photo lookup, enrichment, S3 + Gemini generation, and Postgres entry insert; Firebase JWT verification and Redis rate limiting run before the handler timer and are captured in the client end-to-end measurement.
 * Upstash Redis hits take ~26–29 ms because each call opens a fresh TLS connection (`rediss://`) rather than reusing a pooled client (tracked in Future Improvements). Cache-aside misses include both `GET` and `SET` Redis round-trips plus the upstream HTTP call.
 * `ipinfo`'s Python SDK maintains a per-container in-memory `TTLCache` (L1), while Redis provides shared L2 caching across Lambda containers.
+
+**Async generation, verified live (2026-12-14):**
+* **Queued path:** `202` after enrichment + job insert + `SendMessage`; the worker runs as a separate SQS-triggered invocation of the same function.
+* **Retries:** a forced failure (missing S3 object) ran attempts at `+0 s`, `+15 s`, `+45 s`, then marked the job `failed` (the UI showed the error within ~45 s). This reproduced on 3 jobs, and each message reached the dead-letter queue after the 360 s visibility timeout.
+* **Duplicate delivery:** re-sending a completed job's message logged `Skipping … (status=ready)`, with no second Gemini call and no second entry.
+* Warm enqueue and time-to-ready p50/p95 will be added once there are ≥ 20 samples.
 
 ---
 
@@ -155,7 +163,8 @@ Protected endpoints require `Authorization: Bearer <token>` obtained from `POST 
 | `POST` | `/token` | Sign in with email/password (`form-data`) and return a Firebase ID token + user profile (rate-limited per IP) |
 | `POST` | `/users/` | Register a new user in Firebase Auth and Postgres (`role: "user"`) |
 | `POST` | `/screenshots/upload` | Upload a screenshot image (`multipart/form-data`) to S3 |
-| `POST` | `/screenshots/{photoId}/generate` | Generate an AI diary entry from a photo (rate-limited via Redis when configured) |
+| `POST` | `/screenshots/{photoId}/generate` | Queue AI diary generation for a photo; returns `202 {jobId, status}` (rate-limited via Redis when configured) |
+| `GET` | `/screenshots/jobs/{jobId}` | Generation job status (`pending` / `ready` / `failed`) and the entry once ready (owner or admin) |
 | `GET` | `/users/{userId}/entries` | List diary entries for a user (owner or admin) |
 | `PUT` | `/users/{userId}/entries/{entryId}` | Edit diary entry content (switches `mode` to `"manual"`) |
 | `DELETE` | `/users/{userId}/entries/{entryId}` | Delete a diary entry (owner or admin) |
