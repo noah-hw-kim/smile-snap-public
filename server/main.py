@@ -14,6 +14,7 @@ from mangum import Mangum
 import firebase_admin
 from firebase_admin import credentials
 from config import settings
+from services.generation_services import handle_sqs_event
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,14 @@ def read_root():
     return {"message": "Welcome to the API!"}
 
 # ── Lambda handler ─────────────────────────────────────────────────────────────
-# Mangum wraps the fully-configured app so AWS Lambda can invoke it.
-# This must come AFTER app is built and all routers are registered.
-handler = Mangum(app)
+# One function serves both HTTP (Function URL, via Mangum) and the SQS generation queue.
+# Mangum must wrap the app AFTER all routers are registered; it rejects SQS events,
+# so those are dispatched to the worker first.
+_http_handler = Mangum(app)
+
+
+def handler(event, context):
+    records = event.get("Records") or []
+    if records and records[0].get("eventSource") == "aws:sqs":
+        return handle_sqs_event(event)
+    return _http_handler(event, context)
