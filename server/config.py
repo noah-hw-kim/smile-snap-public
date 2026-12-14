@@ -49,6 +49,8 @@ class Settings(BaseSettings):
 
     # Redis (optional — leave blank to disable caching and rate limiting)
     REDIS_URL: str = Field(default="")
+    # SQS queue for async diary generation. Empty = process jobs inline (local dev / tests).
+    GENERATION_QUEUE_URL: str = Field(default="")
     GENERATE_RATE_LIMIT: int = Field(default=10, ge=1)
     GENERATE_RATE_WINDOW_SECONDS: int = Field(default=3600, ge=1)
     SIGNUP_RATE_LIMIT: int = Field(default=5, ge=1)
@@ -88,5 +90,6 @@ ipinfo_handler = ipinfo.getHandler(access_token=IPINFO_API_TOKEN) if IPINFO_API_
 # Locally, boto3 reads from ~/.aws/credentials (set by `aws configure`).
 # No keys in code — same principle as ADC, but for AWS.
 s3_client = boto3.client("s3")
+sqs_client = boto3.client("sqs")
 
 logger.info("All required environment variables loaded and validated")
