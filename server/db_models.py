@@ -72,3 +72,37 @@ class DiaryEntryModel(Base):
         server_default=func.now(),
     )
     edited_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class GenerationJobModel(Base):
+    """Async diary-generation job; its job_id becomes the resulting entry's entry_id."""
+
+    __tablename__ = "generation_jobs"
+
+    job_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(128),
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    photo_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("photos.photo_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
+    location: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    weather: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )

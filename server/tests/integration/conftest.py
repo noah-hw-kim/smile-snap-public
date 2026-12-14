@@ -53,7 +53,7 @@ async def db_session(database_url):
     async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as session:
         yield session
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE users, photos, diary_entries CASCADE"))
+        await conn.execute(text("TRUNCATE users, photos, diary_entries, generation_jobs CASCADE"))
     await engine.dispose()
 
 

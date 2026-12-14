@@ -43,8 +43,8 @@ def test_normalize_preserves_other_query_params():
 
 
 def test_schema_metadata_tables_and_cascade_fks():
-    """SQLAlchemy Base metadata must define users, photos, diary_entries with CASCADE FKs."""
-    assert set(Base.metadata.tables.keys()) == {"users", "photos", "diary_entries"}
+    """SQLAlchemy Base metadata must define all tables with CASCADE FKs."""
+    assert set(Base.metadata.tables.keys()) == {"users", "photos", "diary_entries", "generation_jobs"}
 
     for table_name in ("photos", "diary_entries"):
         fks = list(Base.metadata.tables[table_name].foreign_keys)
@@ -52,3 +52,6 @@ def test_schema_metadata_tables_and_cascade_fks():
         assert fks[0].column.table.name == "users"
         assert fks[0].column.name == "user_id"
         assert fks[0].ondelete == "CASCADE"
+
+    job_fks = {fk.column.table.name: fk.ondelete for fk in Base.metadata.tables["generation_jobs"].foreign_keys}
+    assert job_fks == {"users": "CASCADE", "photos": "CASCADE"}
